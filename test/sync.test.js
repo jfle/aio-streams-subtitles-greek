@@ -126,3 +126,14 @@ test('formats: ASS/SSA and MicroDVD (frame-based, uses the frame rate)', () => {
   assert.deepEqual(parseSubtitles('{1}{1}25\n{25}{75}Hello|world'), [{ start: 1000, end: 3000, text: 'Hello\nworld' }]);
   assert.deepEqual(parseSubtitles('{24}{48}Hi', { fps: 24 }), [{ start: 1000, end: 2000, text: 'Hi' }]);
 });
+
+
+test('alignment corrects a late drift even when most anchors agree', () => {
+  const ref = make(800);
+  const src = make(800, (t, i) => t);
+  for (let i = 730; i < src.length; i++) { src[i].start += 2500; src[i].end += 2500; }
+  const a = S.align(src, ref);
+  assert.equal(a.ok, true);
+  assert.equal(a.piecewise, true);
+  assert.ok(Math.abs(a.map(src[790].start) - ref[790].start) < 100);
+});

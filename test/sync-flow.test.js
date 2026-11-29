@@ -190,3 +190,14 @@ test('a real Greek subtitle from another release is retimed before Stremio gets 
   assert.ok(close / g.length > 0.95, `${close}/${g.length} lines back on the English timing`);
   assert.match(served, /Γραμμή/, 'still the real Greek text');
 });
+
+
+test('source languages follow English, German, French, then other languages', async () => {
+  const names = ['spa', 'fre', 'ger', 'eng'];
+  for (let i = 0; i < names.length; i++) {
+    const id = `tt00002${i}00`;
+    mock.state.listings[id] = names.slice(0, names.length - i).map((lang) => ({ file: `-${lang}`, lang }));
+    const report = (await getJson(`${addon.base}/${token}/report/movie/${id}.json`)).body;
+    assert.equal(report.tracks[0].translate.endsWith(`-${names[names.length - 1 - i]}.srt`), true);
+  }
+});

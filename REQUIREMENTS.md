@@ -30,7 +30,7 @@ Stremio installs addons only over **HTTPS** (plain HTTP is accepted only for `lo
 - **Stremio 4.4+ or 5.x** on Windows, macOS, Linux, Android, Android TV / Google TV, or [web.stremio.com](https://web.stremio.com).
 - A **Stremio account** is recommended: install the addon once and it syncs to all your devices.
 - With local-ip.sh HTTPS, the devices must be on the **same network** as the server.
-- Streams with **English subtitles available** on OpenSubtitles (or another subtitle addon you add as a source). Titles without any English subtitle can't be translated.
+- Streams with subtitles in any source language available on OpenSubtitles (or another configured subtitle addon). English, German, and French are preferred in that order.
 
 ## 4. An AI provider (pick one)
 

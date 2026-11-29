@@ -138,7 +138,7 @@ async function handleStream(req, res, token, type, id) {
     const { tracks, report } = await selectSubtitles(cfg, type, id, '', { budgetMs: 5000 });
     // A verified real subtitle will be served instead of the AI one — no need to translate ahead of time.
     if (!tracks[0] || (cfg.nativeSubtitles === 'auto' && report.native && report.native.verified)) return;
-    const job = getOrStartJob(tracks[0].src, cfg, { type, id, via: 'early' });
+    const job = getOrStartJob(tracks[0].src, { ...cfg, sourceLang: tracks[0].lang }, { type, id, via: 'early' });
     job.lastRequested = Math.max(job.lastRequested || 0, Date.now() - 1800e3);
     console.log(`[early] ${type} ${id} -> ${job.key} (${job.status})`);
   } catch (e) {
@@ -148,18 +148,18 @@ async function handleStream(req, res, token, type, id) {
 
 // The translated-track URL carries what to translate, the reference to retime to, and how well it matched.
 function trackPayload(t) {
-  return t.ref || t.q !== 'unverified' ? b64url(JSON.stringify({ s: t.src, r: t.ref || undefined, q: t.q })) : b64url(t.src);
+  return !t.ref && t.q === 'unverified' && (!t.lang || t.lang === 'eng') ? b64url(t.src) : b64url(JSON.stringify({ s: t.src, r: t.ref || undefined, q: t.q, l: t.lang || 'eng' }));
 }
 // A real (non-AI) subtitle in the target language: served as-is, never sent to the translator.
 function nativePayload(native) {
-  return b64url(JSON.stringify({ s: native.url, n: true, r: native.ref || undefined, f: native.fps || undefined, rf: native.refFps || undefined }));
+  return b64url(JSON.stringify({ s: native.url, n: true, r: native.ref || undefined, f: native.fps || undefined, rf: native.refFps || undefined, o: native.sourceAddon || undefined }));
 }
 function readPayload(src) {
   const raw = Buffer.from(src, 'base64url').toString('utf8');
   if (raw.startsWith('{')) {
     try {
       const p = JSON.parse(raw);
-      return { srcUrl: p.s, refUrl: p.r || null, quality: p.q || 'unverified', native: Boolean(p.n), srcFps: p.f || null, refFps: p.rf || null };
+      return { srcUrl: p.s, refUrl: p.r || null, quality: p.q || 'unverified', native: Boolean(p.n), srcFps: p.f || null, refFps: p.rf || null, sourceLang: p.l || 'eng', sourceAddon: p.o || null };
     } catch { /* fall through */ }
   }
   return { srcUrl: raw, refUrl: null, quality: 'unverified', native: false };
@@ -210,7 +210,7 @@ async function handleSubtitles(req, res, token, type, id, extra) {
   // real subtitle is already the default pick.
   let current = null;
   if (cfg.autoTranslate && tracks[0] && !report.hasPreferred && !useNativePrimary) {
-    const job = (current = getOrStartJob(tracks[0].src, cfg, { type, id: decodeURIComponent(id), via: 'listing' }));
+    const job = (current = getOrStartJob(tracks[0].src, { ...cfg, sourceLang: tracks[0].lang }, { type, id: decodeURIComponent(id), via: 'listing' }));
     // Ranks above older, abandoned jobs but below any track the user actually selects.
     job.lastRequested = Math.max(job.lastRequested || 0, Date.now() - 3600e3);
   }
@@ -252,7 +252,7 @@ async function prefetchNextEpisode(cfg, id) {
   try {
     const { tracks } = await selectSubtitles(cfg, 'series', nextId, '', { budgetMs: 8000 });
     if (!tracks[0]) return;
-    const job = getOrStartJob(tracks[0].src, cfg, { type: 'series', id: nextId, via: 'prefetch' });
+    const job = getOrStartJob(tracks[0].src, { ...cfg, sourceLang: tracks[0].lang }, { type: 'series', id: nextId, via: 'prefetch' });
     job.lastRequested = Math.max(job.lastRequested || 0, 1); // lowest priority
     console.log(`[prefetch] ${nextId} -> ${job.key} (${job.status})`);
   } catch (e) {
@@ -263,7 +263,7 @@ async function prefetchNextEpisode(cfg, id) {
 async function handleTranslation(req, res, token, src, sig) {
   const cfg = decodeConfig(token);
   if (!cfg || sign(src) !== sig) return send(res, 403, 'Forbidden', 'text/plain');
-  const { srcUrl, refUrl, quality, native, srcFps, refFps } = readPayload(src);
+  const { srcUrl, refUrl, quality, native, srcFps, refFps, sourceLang, sourceAddon } = readPayload(src);
   if (native) {
     // A real subtitle in the target language: no AI involved. Retimed to the English reference when there is one.
     try {
@@ -279,6 +279,7 @@ async function handleTranslation(req, res, token, src, sig) {
           console.error(`[native] retime failed: ${e.message}`);
         }
       }
+      cues.push({ start: 0, end: 4500, text: `Subtitle: native · ${sourceAddon && /opensubtitles/i.test(sourceAddon) ? 'OpenSubtitles' : 'subtitle addon'}` });
       if (fixed && cfg.syncNotes) {
         const el = cfg.targetLang === 'ell';
         cues = [{ start: 500, end: 5000, text: el ? `⏱ Ο συγχρονισμός διορθώθηκε αυτόματα (${fixed})` : `⏱ Timing corrected automatically (${fixed})` }, ...cues].sort((x, y) => x.start - y.start);
@@ -290,7 +291,7 @@ async function handleTranslation(req, res, token, src, sig) {
       return send(res, 502, 'Could not fetch the subtitle', 'text/plain');
     }
   }
-  const job = getOrStartJob(srcUrl, cfg, { via: 'watch' });
+  const job = getOrStartJob(srcUrl, { ...cfg, sourceLang }, { via: 'watch' });
   job.lastRequested = Date.now(); // the track being watched gets the provider's slots first
   // Stremio's streaming server gives up after ~10 s, so answer well before that: return as soon as the
   // job is finished, or after ~2.5 s once the English cues are known, and never later than SUBTITLE_WAIT_MS.
@@ -315,8 +316,18 @@ async function handleTranslation(req, res, token, src, sig) {
 
 // Retime a reused translation to the reference subtitle, and add a short sync note when useful.
 async function finishTrack(srt, job, cfg, srcUrl, refUrl, quality) {
-  if (!cfg.autoSync || (!refUrl && !(cfg.syncNotes && quality === 'unverified'))) return srt;
   let cues = parseSubtitles(srt);
+  const engines = [];
+  if (job.stats.local) engines.push('local LLM');
+  if (job.stats.cloud) engines.push('cloud');
+  if (job.stats.custom) {
+    let local = false;
+    try { const host = new URL(cfg.baseUrl).hostname; local = host === 'localhost' || host === '::1' || host === '[::1]' || /^127\./.test(host) || /^192\.168\./.test(host) || /^10\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host); } catch {}
+    engines.push(local ? 'local LLM' : 'custom endpoint (location unknown)');
+  }
+  const origin = job.provenanceUnknown ? 'cached AI (engine unknown)' : engines.length ? engines.join(' + ') : 'AI (engine pending)';
+  cues.push({ start: 0, end: 4500, text: `Subtitle: ${origin}${job.status !== 'done' ? ' (in progress)' : ''}` });
+  if (!cfg.autoSync || (!refUrl && !(cfg.syncNotes && quality === 'unverified'))) return toSrt(cues.sort((a, b) => a.start - b.start));
   let fixed = '';
   if (refUrl && job.status !== 'error') {
     try {

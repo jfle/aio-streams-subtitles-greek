@@ -123,6 +123,14 @@ sequenceDiagram
 
 > **Why does the addon fetch the English subtitle itself?** Stremio never tells an addon which subtitle you picked or what other addons returned. So the addon asks the same sources, ranked the same way, which almost always gives the same file. If you use another English subtitle addon, add its URL under **Advanced → English subtitle sources**.
 
+## Subtitle source and provenance
+
+Translation sources are chosen in this order: English, German, French, then other available languages. Within a language the addon uses release and timing checks. A source must include a language code; subtitles in the target language are offered as native tracks instead of translated.
+
+When a track is loaded, a short opening subtitle identifies its origin: native OpenSubtitles (or another subtitle addon), local LLM, cloud, or a mix of local and cloud. A custom endpoint whose location cannot be determined is identified as such. Existing cached translations without provenance metadata are marked as unknown; in-progress translations show the engines used so far. Players generally load subtitles once, so reselect the track to see later results. The first track retains its standard language code for automatic selection.
+
+Alignment can correct timing against a matching subtitle reference, including late changes. Stremio does not provide this addon with video audio or playback position, so it cannot continuously listen for drift or correct an inaccurate reference during playback. If drift remains, try a different release or subtitle.
+
 ## Subtitle matching & sync
 
 An AI translation is only as good as the English subtitle it starts from — if that file belongs to another release, the Greek one is out of sync too. So every subtitle goes through four layers of checks (on by default, *Translation → Check that the subtitle matches your video*):

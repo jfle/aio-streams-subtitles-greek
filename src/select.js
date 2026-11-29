@@ -13,6 +13,10 @@ function isTargetLanguage(value, target) {
   return code === target || (target === 'ell' && ['el', 'gre', 'greek', 'ελληνικά'].includes(code));
 }
 
+const languageRank = (lang) => {
+  const code = String(lang || '').toLowerCase().split(/[-_]/)[0];
+  return ['en', 'eng', 'english'].includes(code) ? 0 : ['de', 'deu', 'ger', 'german'].includes(code) ? 1 : ['fr', 'fra', 'fre', 'french'].includes(code) ? 2 : 3;
+};
 const isEnglish = (lang) => ['eng', 'en', 'english', 'en-us', 'en-gb'].includes(String(lang || '').toLowerCase());
 
 async function fetchSourceSubs(cfg, type, id, extra, ctx) {
@@ -42,12 +46,13 @@ async function fetchSourceSubs(cfg, type, id, extra, ctx) {
   for (let i = 0; i < maxLen; i++) {
     for (const list of results) {
       const s = list[i];
-      if (s && s.url && isEnglish(s.lang) && !seen.has(s.url)) {
+      if (s && s.url && s.lang && !isTargetLanguage(s.lang, cfg.targetLang) && !seen.has(s.url)) {
         seen.add(s.url);
         out.push(s);
       }
     }
   }
+  out.sort((a, b) => languageRank(a.lang) - languageRank(b.lang));
   // Subtitles already in the target language, from every configured source (not just prioritySources) —
   // candidates for cfg.nativeSubtitles (use the real subtitle instead of translating one with AI).
   const nativeSeen = new Set();
@@ -56,7 +61,7 @@ async function fetchSourceSubs(cfg, type, id, extra, ctx) {
     for (const s of list) {
       if (s && s.url && isTargetLanguage(s.lang, cfg.targetLang) && !nativeSeen.has(s.url)) {
         nativeSeen.add(s.url);
-        native.push(s);
+        native.push({ ...s, sourceAddon: sources[responses.indexOf(list)] });
       }
     }
   }
@@ -96,14 +101,14 @@ async function pickNative(cfg, candidates, ctx, { refEnd = null, runtimeMs = nul
   // fixes delays, PAL 25 fps timings and TV cuts that a real subtitle from another release would have.
   const timingRef = !best.fp.hash && ref && ref.url !== best.url ? ref : null;
   return {
-    url: best.url, file: best.meta.subtitleFileName || best.url, verified, quality, why, rejected: Boolean(best.reject),
+    sourceAddon: best.meta.sourceAddon, url: best.url, file: best.meta.subtitleFileName || best.url, verified, quality, why, rejected: Boolean(best.reject),
     fps: best.fp.fps || null, ref: timingRef ? timingRef.url : null, refFps: timingRef ? timingRef.fps : null, refQuality: timingRef ? timingRef.q : null,
   };
 }
 
 const withBudget = (promise, ms) => Promise.race([promise, new Promise((r) => setTimeout(() => r(undefined), ms))]);
 const rank = (c) => c.fp.score - (c.penalty || 0);
-const byRank = (a, b) => rank(b) - rank(a) || a.order - b.order;
+const byRank = (a, b) => languageRank(a.meta.lang) - languageRank(b.meta.lang) || rank(b) - rank(a) || a.order - b.order;
 const fmtMin = (ms) => (ms ? `${Math.round(ms / 60000)} min` : null);
 
 /**
@@ -134,13 +139,13 @@ async function selectSubtitles(cfg, type, id, extra = '', opts = {}) {
 
   if (!cfg.autoSync) {
     // Checks switched off: keep the source order, only prefer an existing translation among the top 3.
-    const order = [...cands];
+    const order = [...cands].sort(byRank);
     const ready = order.slice(0, 3).findIndex((c) => translationState(c.url, cfg) !== 'none');
-    if (ready > 0) order.unshift(order.splice(ready, 1)[0]);
+    if (ready > 0 && languageRank(order[ready].meta.lang) === languageRank(order[0].meta.lang)) order.unshift(order.splice(ready, 1)[0]);
     report.decision = { mode: 'off', chosen: order[0].meta.subtitleFileName || order[0].url };
     const runtimeMs = (await withBudget(expectedRuntime(ctx), 400)) || null;
     report.native = await pickNative(cfg, native, ctx, { runtimeMs, series: type === 'series' });
-    return { tracks: order.slice(0, cfg.maxCandidates).map((c) => ({ src: c.url, ref: null, q: 'unverified' })), report };
+    return { tracks: order.slice(0, cfg.maxCandidates).map((c) => ({ src: c.url, ref: null, q: 'unverified', lang: c.meta.lang })), report };
   }
 
   const accepted = cands.filter((c) => !c.fp.reject).sort(byRank);
@@ -148,7 +153,7 @@ async function selectSubtitles(cfg, type, id, extra = '', opts = {}) {
   const top = accepted.slice(0, opts.analyze || 6);
   await withBudget(
     Promise.allSettled(top.map(async (c) => {
-      c.cues = await downloadCues(c.url, { timeout: 8000 });
+      c.cues = await downloadCues(c.url, { timeout: 8000, legacyEncoding: legacyEncodingFor(String(c.meta.lang).toLowerCase().split(/[-_]/)[0]) });
       c.prof = profile(c.cues);
     })),
     opts.budgetMs || 2500,
@@ -160,7 +165,7 @@ async function selectSubtitles(cfg, type, id, extra = '', opts = {}) {
   for (const c of top) {
     if (!c.prof) continue;
     if (c.prof.count < 20) c.reject = 'too few lines (forced or broken file)';
-    else if (c.prof.english < 0.08) c.reject = "doesn't look like English";
+    else if (isEnglish(c.meta.lang) && c.prof.english < 0.08) c.reject = "doesn't look like English";
   }
   const valid = top.filter((c) => c.prof && !c.reject);
   const reference = valid.find((c) => c.fp.hash) || valid.find((c) => c.fp.score >= 40) || null;
@@ -174,16 +179,18 @@ async function selectSubtitles(cfg, type, id, extra = '', opts = {}) {
   }
   const pool = valid.filter((c) => !c.reject);
 
-  let primary = reference;
-  let how = reference ? (reference.fp.hash ? 'hash match' : 'release match') : null;
-  if (!primary && pool.length >= 3) {
+  const bestLanguage = pool.length ? Math.min(...pool.map((c) => languageRank(c.meta.lang))) : null;
+  const preferredPool = pool.filter((c) => languageRank(c.meta.lang) === bestLanguage);
+  let primary = preferredPool.find((c) => c === reference) || null;
+  let how = primary ? (primary.fp.hash ? 'hash match' : 'release match') : null;
+  if (!primary && preferredPool.length >= 3) {
     // No fingerprint: prefer the largest group of subtitles that agree on length (an odd release stands out).
-    const sizes = pool.map((c) => pool.filter((o) => Math.abs(o.prof.end / c.prof.end - 1) <= 0.02).length);
+    const sizes = preferredPool.map((c) => preferredPool.filter((o) => Math.abs(o.prof.end / c.prof.end - 1) <= 0.02).length);
     const max = Math.max(...sizes);
-    primary = pool.filter((_, k) => sizes[k] === max).sort(byRank)[0];
+    primary = preferredPool.filter((_, k) => sizes[k] === max).sort(byRank)[0];
     how = max > 1 ? `length agrees with ${max - 1} other subtitle(s)` : 'best metadata score';
-  } else if (!primary && pool.length) {
-    primary = [...pool].sort(byRank)[0];
+  } else if (!primary && preferredPool.length) {
+    primary = [...preferredPool].sort(byRank)[0];
     how = 'best metadata score';
   }
   if (!primary) {
@@ -198,7 +205,7 @@ async function selectSubtitles(cfg, type, id, extra = '', opts = {}) {
     return { tracks: [], report };
   }
 
-  let q = reference ? (reference.fp.hash ? 'hash' : 'release') : primary.length && primary.length.ok ? 'length' : 'unverified';
+  let q = primary === reference && reference ? (reference.fp.hash ? 'hash' : 'release') : primary.length && primary.length.ok ? 'length' : 'unverified';
 
   // Without a fingerprint, subtitles whose lengths differ by a frame-rate ratio (e.g. a 25 fps PAL group
   // against a 23.976 fps group) can't be told apart by length: unless one group clearly outnumbers the
@@ -225,11 +232,11 @@ async function selectSubtitles(cfg, type, id, extra = '', opts = {}) {
 
   // Reuse an existing translation of another release, retimed to the chosen subtitle.
   let translate = primary;
-  let timing = null;
+  let timing = reference && reference !== primary ? reference.url : null;
   let reuse = null;
-  if (cfg.autoTranslate && primary.cues && translationState(primary.url, cfg) === 'none') {
+  if (cfg.autoTranslate && primary.cues && (!reference || reference === primary) && translationState(primary.url, cfg) === 'none') {
     for (const c of pool) {
-      if (c === primary || !c.cues || translationState(c.url, cfg) === 'none') continue;
+      if (c === primary || String(c.meta.lang).toLowerCase() !== String(primary.meta.lang).toLowerCase() || !c.cues || translationState(c.url, cfg) === 'none') continue;
       const a = align(c.cues, primary.cues);
       if (a.ok && a.confidence >= 0.7) {
         translate = c;
@@ -240,10 +247,10 @@ async function selectSubtitles(cfg, type, id, extra = '', opts = {}) {
     }
   }
 
-  const tracks = [{ src: translate.url, ref: timing, q }];
+  const tracks = [{ src: translate.url, ref: timing, q, lang: translate.meta.lang }];
   for (const c of [...pool].sort(byRank)) {
     if (tracks.length >= cfg.maxCandidates) break;
-    if (c !== primary && c !== translate) tracks.push({ src: c.url, ref: null, q: 'alternative' });
+    if (c !== primary && c !== translate) tracks.push({ src: c.url, ref: null, q: 'alternative', lang: c.meta.lang });
   }
   report.candidates = cands.map((c) => describe(c, c === primary));
   report.decision = { chosen: primary.meta.subtitleFileName || primary.url, why: how, quality: q, reuse };
@@ -252,6 +259,7 @@ async function selectSubtitles(cfg, type, id, extra = '', opts = {}) {
 
 function describe(c, chosen = false) {
   return {
+    language: c.meta.lang,
     file: c.meta.subtitleFileName || c.url,
     release: c.meta.movieReleaseName || null,
     fps: c.fp.fps,

@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { chat, LANGUAGES, PROVIDERS, localSession, markLocalDown } = require('./providers');
-const { toSrt } = require('./subtitles');
+const { toSrt, legacyEncodingFor } = require('./subtitles');
 const { downloadCues } = require('./sync');
 const { DATA_DIR, effectiveLimits } = require('./config');
 const { jobEvent, shortUrl } = require('./logbook');
@@ -27,7 +27,7 @@ function jobKey(srcUrl, cfg) {
 function systemPrompt(cfg) {
   const lang = LANGUAGES[cfg.targetLang];
   return [
-    `You are a professional film and TV subtitle translator. Translate English subtitles into natural, fluent, spoken ${lang}.`,
+    `You are a professional film and TV subtitle translator. Translate subtitles from the source language (${cfg.sourceLang || 'English'}) into natural, fluent, spoken ${lang}.`,
     'Rules:',
     '- Translate every entry. Keep the same keys; never merge, split, skip or reorder entries.',
     '- Keep subtitles concise and natural for on-screen reading; match the tone, register and slang of the original.',
@@ -142,7 +142,7 @@ async function translateLines(lines, context, cfg, stats = null) {
     }
     // Otherwise continue with the configured cloud provider.
   }
-  if (stats) stats.cloud += 1;
+  if (stats) stats[cfg.provider === 'custom' ? 'custom' : 'cloud'] += 1;
   return translate(cfg);
 }
 
@@ -247,7 +247,7 @@ async function translateBatch(job, idxs, cfg, depth = 0) {
 
 async function runJob(job, srcUrl, cfg) {
   try {
-    const cues = await downloadCues(srcUrl);
+    const cues = await downloadCues(srcUrl, { legacyEncoding: legacyEncodingFor(String(cfg.sourceLang || 'eng').toLowerCase().split(/[-_]/)[0]) });
     if (!cues.length) throw new Error('Source subtitle has no readable cues (unsupported format?)');
     job.cues = cues;
     job.out = new Array(cues.length).fill(null);
@@ -298,7 +298,10 @@ async function runJob(job, srcUrl, cfg) {
     job.finishedAt = Date.now();
     // Only cache fully (or nearly fully) translated files so transient failures get retried later.
     const cached = job.failed / job.total < 0.02;
-    if (cached) fs.writeFileSync(path.join(CACHE_DIR, `${job.key}.srt`), job.srt, 'utf8');
+    if (cached) {
+      fs.writeFileSync(path.join(CACHE_DIR, `${job.key}.srt`), job.srt, 'utf8');
+      fs.writeFileSync(path.join(CACHE_DIR, `${job.key}.json`), JSON.stringify(job.stats), 'utf8');
+    }
     const secs = (job.finishedAt - job.startedAt) / 1000;
     console.log(`[done] ${job.key} ${job.total} cues, ${job.failed} failed, ${secs.toFixed(1)}s${engineNote(job)}`);
     jobEvent('done', {
@@ -341,12 +344,13 @@ function getOrStartJob(srcUrl, cfg, meta = {}) {
   const title = meta.id ? `${meta.type || ''} ${meta.id}`.trim() : retryOf?.title;
   job = {
     key, status: 'downloading', done: 0, failed: 0, total: 0, startedAt: Date.now(), srcUrl, title,
-    stats: { key, local: 0, cloud: 0, localFailures: 0, lastLocalError: '' },
+    stats: { key, local: 0, cloud: 0, custom: 0, localFailures: 0, lastLocalError: '' },
   };
   const cacheFile = path.join(CACHE_DIR, `${key}.srt`);
   if (fs.existsSync(cacheFile)) {
     job.status = 'done';
     job.srt = fs.readFileSync(cacheFile, 'utf8');
+    try { job.stats = { ...job.stats, ...JSON.parse(fs.readFileSync(path.join(CACHE_DIR, `${key}.json`), 'utf8')) }; } catch { job.provenanceUnknown = true; }
     job.finishedAt = Date.now();
     job.promise = Promise.resolve();
     jobEvent('cache-hit', { key, title, via: meta.via, src: shortUrl(srcUrl) });
@@ -386,7 +390,7 @@ function hint(cfg, kind, pct) {
       ? '⏳ Η μετάφραση AI ξεκίνησε\nΣε λίγο: υπότιτλοι OFF και ξανά ON'
       : '⏳ AI translation started\nIn a moment, turn subtitles OFF and back ON';
   }
-  return el ? `⚠ Η μετάφραση AI απέτυχε: ${pct}\nΕμφανίζονται οι αγγλικοί υπότιτλοι.` : `⚠ AI translation failed: ${pct}\nShowing the English original.`;
+  return el ? `⚠ Η μετάφραση AI απέτυχε: ${pct}\nΕμφανίζονται οι αρχικοί υπότιτλοι.` : `⚠ AI translation failed: ${pct}\nShowing the original subtitle.`;
 }
 
 // True once the first lines (the opening minutes) are translated.

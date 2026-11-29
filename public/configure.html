@@ -88,7 +88,7 @@
 </div>
 <div class="flagbar"></div>
 <div class="wrap">
-  <p class="sub">Finds English subtitles for whatever you play in Stremio, translates them to Greek with the AI model you choose, and adds them as a subtitle track.</p>
+  <p class="sub">Finds available subtitles for whatever you play in Stremio, translates them to Greek with the AI model you choose, and adds them as a subtitle track.</p>
 
   <form id="form" autocomplete="off">
     <section>
@@ -160,16 +160,16 @@
 
     <section>
       <h2>Translation</h2>
-      <label for="targetLang">Translate English to</label>
+      <label for="targetLang">Translate subtitles to</label>
       <select id="targetLang"></select>
 
       <label for="instructions">Extra instructions for the model <span class="hint">(optional)</span></label>
       <textarea id="instructions" placeholder="e.g. Use informal, everyday Greek. Keep swear words."></textarea>
 
-      <label class="check"><input type="checkbox" id="autoTranslate"> <span>Start translating the best-matching English subtitle as soon as a video starts<div class="hint">Recommended — the Greek track is usually ready by the time you choose it.</div></span></label>
+      <label class="check"><input type="checkbox" id="autoTranslate"> <span>Start translating the best-matching available subtitle as soon as a video starts<div class="hint">Recommended — the Greek track is usually ready by the time you choose it.</div></span></label>
       <label class="check"><input type="checkbox" id="earlyStart"> <span>Start translating as soon as you open a movie or episode, before you pick a stream<div class="hint">Gives the translation a head start, so playback usually begins fully in Greek.</div></span></label>
       <label class="check"><input type="checkbox" id="prefetchNext"> <span>While you watch a series, translate the next episode in the background<div class="hint">The next episode then starts fully in Greek.</div></span></label>
-      <label class="check"><input type="checkbox" id="autoSync"> <span>Check that the subtitle matches your video, and fix its timing automatically<div class="hint">Matches the release (OpenSubtitles hash, release group, source, edition), rejects wrong types (CD parts, forced-only, wrong episode, not English), checks the length, detects frame-rate differences and aligns timing to the best-matching English subtitle.</div></span></label>
+      <label class="check"><input type="checkbox" id="autoSync"> <span>Check that the subtitle matches your video, and fix its timing automatically<div class="hint">Matches the release (OpenSubtitles hash, release group, source, edition), rejects wrong types (CD parts, forced-only, wrong episode, incorrect language metadata), checks the length, detects frame-rate differences and aligns timing to the best-matching available subtitle.</div></span></label>
       <label class="check"><input type="checkbox" id="syncNotes"> <span>Show a short note at the start when the timing was corrected or couldn't be verified<div class="hint">If a subtitle is still off, use the player's own control: subtitles menu (CC) → Delay.</div></span></label>
 
       <label for="nativeSubtitles">Real subtitles already in your language</label>
@@ -179,13 +179,13 @@
         <option value="off">Ignore them, always use AI translation</option>
       </select>
       <div class="hint">OpenSubtitles (or any source above) sometimes already has a subtitle in your chosen language — usually better than a translation when it's a real match. "Verified" means the same checks as above confirm it fits this release and length; an unverified match is offered only when you choose "Always list both".</div>
-      <label class="check"><input type="checkbox" id="showOriginalWhilePending"> <span>While a translation is still running, show the remaining lines in English (italics)</span></label>
+      <label class="check"><input type="checkbox" id="showOriginalWhilePending"> <span>While a translation is still running, show the remaining lines in the source language (italics)</span></label>
     </section>
 
     <section>
       <details>
         <summary>Advanced</summary>
-        <label for="sources" style="margin-top:14px">English subtitle sources (Stremio subtitle addon URLs, one per line)</label>
+        <label for="sources" style="margin-top:14px">Subtitle sources (Stremio subtitle addon URLs, one per line)</label>
         <textarea id="sources"></textarea>
         <div class="hint">Defaults to OpenSubtitles v3. You can add any Stremio subtitle addon's manifest URL.</div>
 
@@ -202,7 +202,7 @@
         </div>
         <label for="temperature">Temperature</label>
         <input type="number" id="temperature" min="0" max="1.5" step="0.1">
-        <div class="hint">Extra tracks translate other English subtitle files (best sync match first); 1 lets the background translation always match what Stremio plays. Leave lines/parallel empty for automatic (ChatGPT sign-in: 24 parallel, other cloud providers: 8, local server: 3). Lower parallel requests if you hit rate limits.</div>
+        <div class="hint">Extra tracks translate other subtitle files (best sync match first); 1 lets the background translation always match what Stremio plays. Leave lines/parallel empty for automatic (ChatGPT sign-in: 24 parallel, other cloud providers: 8, local server: 3). Lower parallel requests if you hit rate limits.</div>
       </details>
     </section>
 

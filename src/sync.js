@@ -392,7 +392,7 @@ function align(src, ref, opts = {}) {
     const smooth = res.map((_, k) => median(res.slice(Math.max(0, k - w), k + w + 1)));
     const knots = pts.map(([x], k) => [x, smooth[k]]);
     const stepped = smooth.filter((d) => Math.abs(d) > 400).length / smooth.length > 0.08;
-    const piecewise = share < 0.9 && stepped;
+    const piecewise = stepped;
     // Piecewise-linear through every anchor's smoothed residual (binary search).
     const interp = (t) => {
       if (!piecewise) return 0;
