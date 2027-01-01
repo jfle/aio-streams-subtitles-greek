@@ -39,7 +39,7 @@ jobs:
           MD
           echo "Docker: \`ghcr.io/${{ github.repository_owner }}/aio-streams-subtitles-greek:$v\` (or \`:latest\`) — see [INSTALL.md](https://github.com/${{ github.repository }}/blob/main/INSTALL.md)." >> notes.md
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           body_path: notes.md
           files: |
